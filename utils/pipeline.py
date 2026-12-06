@@ -558,6 +558,15 @@ Keluarkan HANYA JSON murni tanpa format markdown codeblock:
 # PIPELINE UTAMA
 # ─────────────────────────────────────────────
 
+def _has_meaningful_text(raw_text: str) -> bool:
+    """Cek apakah teks punya keterangan judul selain URL/kata generik."""
+    stripped = ARCHIVE_LINK_REGEX.sub("", raw_text)
+    stripped = re.sub(r"https?://\S+", "", stripped)
+    stripped = re.sub(r"\b(link\s+gdrive|gdrive|drive)\b", "", stripped, flags=re.IGNORECASE)
+    stripped = re.sub(r"[^a-zA-Z0-9]+", "", stripped)
+    return len(stripped) >= 3
+
+
 async def run_pipeline(
     raw_text: str,
     sender_name: str,
@@ -565,19 +574,16 @@ async def run_pipeline(
 ) -> dict:
     """
     Jalankan pipeline lengkap Node 1 → Node 2 → Node 3.
-    Termasuk pengecekan kesehatan link secara otomatis.
+    Termasuk pengecekan kesehatan link secara otomatis dan
+    ekstraksi judul otomatis dari header/title link GDrive jika teks kosong.
     """
     now = datetime.now()
     archive_id = f"DOC-{now.strftime('%Y%m%d-%H%M%S')}"
 
     print(f"[Pipeline] START {archive_id}")
 
-    # Node 1
-    node1 = await node1_extractor(raw_text, sender_name, timestamp)
-    print(f"[Pipeline] Node 1 done: link={node1.get('link_drive')}, date={node1.get('event_date')}")
-
-    # Cek kesehatan link
-    link_url = node1.get("link_drive")
+    # Cek kesehatan link lebih awal sekaligus ambil page_title (untuk auto-judul)
+    link_url = _extract_gdrive_link(raw_text)
     link_check = None
     if link_url and link_url != "NULL":
         try:
@@ -585,6 +591,16 @@ async def run_pipeline(
             print(f"[Pipeline] Link check: {link_check.get('status')} - {link_check.get('detail')}")
         except Exception as e:
             print(f"[Pipeline] Link check error: {e}")
+
+    effective_text = raw_text
+    page_title = (link_check or {}).get("page_title", "")
+    if page_title and not _has_meaningful_text(raw_text):
+        effective_text = f"{page_title}\n{raw_text}"
+        print(f"[Pipeline] Auto-judul dari header link: {page_title}")
+
+    # Node 1
+    node1 = await node1_extractor(effective_text, sender_name, timestamp)
+    print(f"[Pipeline] Node 1 done: link={node1.get('link_drive')}, date={node1.get('event_date')}")
 
     # Node 2
     node2 = await node2_classifier(node1)
@@ -631,6 +647,18 @@ async def run_bulk_pipeline(
             url_to_check = {r["url"]: r for r in check_results}
         except Exception as e:
             print(f"[Bulk Pipeline] Error checking links batch: {e}")
+
+    # Isi judul otomatis dari header link jika item belum punya judul spesifik
+    for it in items:
+        cur_title = (it.get("title") or "").strip()
+        is_generic = not cur_title or cur_title.lower().startswith("dokumentasi kegiatan")
+        if is_generic:
+            page_title = (url_to_check.get(it.get("link", "")) or {}).get("page_title", "")
+            if page_title:
+                it["title"] = page_title
+                slug = re.sub(r"[^a-zA-Z0-9]+", "_", page_title).strip("_")[:30]
+                if slug:
+                    it["folder_name"] = f"{it.get('event_date', default_date)}_{it.get('category', 'Lainnya')}_{slug}"
 
     # Optional AI enhancement jika batch kecil (<= 8 item)
     if 1 < len(items) <= 8:

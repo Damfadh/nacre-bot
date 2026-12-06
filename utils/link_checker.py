@@ -5,6 +5,8 @@ Modul Link Checker untuk memverifikasi apakah URL dokumentasi (Google Drive, s.i
 3. BROKEN      (🔴 Rusak / 404 / file dihapus / timeout)
 """
 import asyncio
+import html
+import re
 import aiohttp
 from typing import Optional
 
@@ -54,6 +56,58 @@ BROKEN_KEYWORDS = [
     "url tidak valid",
     "invalid url",
 ]
+
+GENERIC_TITLES = {
+    "",
+    "google drive",
+    "google drive: sign-in",
+    "meet google drive",
+    "sign in",
+    "error",
+    "404",
+    "not found",
+    "request access",
+    "you need access",
+    "anda memerlukan akses",
+}
+
+
+def _extract_page_title(html_text: str) -> str:
+    """Ekstrak judul folder/file dari <meta og:title> atau <title> halaman."""
+    title = ""
+    og_match = re.search(
+        r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+        html_text,
+        re.IGNORECASE,
+    )
+    if not og_match:
+        og_match = re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:title["\']',
+            html_text,
+            re.IGNORECASE,
+        )
+    if og_match:
+        title = og_match.group(1)
+    else:
+        title_match = re.search(
+            r"<title[^>]*>(.*?)</title>",
+            html_text,
+            re.IGNORECASE | re.DOTALL,
+        )
+        if title_match:
+            title = title_match.group(1)
+
+    title = html.unescape(re.sub(r"\s+", " ", title)).strip()
+    title = re.sub(
+        r"\s*[-–|]\s*Google\s+(Drive|Docs|Sheets|Slides)\s*$",
+        "",
+        title,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    if title.lower() in GENERIC_TITLES or title.lower().startswith("meet google drive"):
+        return ""
+    return title
 
 
 async def check_single_link(
@@ -125,8 +179,9 @@ async def check_single_link(
                 }
 
             # 3. Baca sebagian isi HTML untuk memeriksa kata kunci khusus Google Drive
-            content_bytes = await resp.content.read(30000)
-            content_lower = content_bytes.decode("utf-8", errors="ignore").lower()
+            content_bytes = await resp.content.read(65536)
+            content_text = content_bytes.decode("utf-8", errors="ignore")
+            content_lower = content_text.lower()
 
             for kw in RESTRICTED_KEYWORDS:
                 if kw in content_lower:
@@ -150,6 +205,8 @@ async def check_single_link(
                         "final_url": final_url,
                     }
 
+            page_title = _extract_page_title(content_text)
+
             return {
                 "url": clean_url,
                 "status": "VALID",
@@ -157,6 +214,7 @@ async def check_single_link(
                 "icon": STATUS_ICONS["VALID"],
                 "label": STATUS_LABELS["VALID"],
                 "final_url": final_url,
+                "page_title": page_title,
             }
 
     except asyncio.TimeoutError:
