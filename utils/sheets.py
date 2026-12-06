@@ -8,6 +8,7 @@ import asyncio
 import base64
 import json
 import os
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -190,6 +191,73 @@ def is_sheets_configured() -> bool:
         or bool(os.getenv("GOOGLE_CREDENTIALS_BASE64", ""))
     )
     return bool(SHEETS_ID and has_credentials)
+
+
+def _normalize_link(url: str) -> str:
+    """Normalisasi link agar variasi URL Google Drive yang sama tetap terdeteksi duplikat."""
+    clean = (url or "").strip().rstrip("/")
+    if not clean:
+        return ""
+    patterns = [
+        r"/file/d/([a-zA-Z0-9_-]+)",
+        r"/folders/([a-zA-Z0-9_-]+)",
+        r"[?&]id=([a-zA-Z0-9_-]+)",
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, clean)
+        if m:
+            return f"gdrive:{m.group(1)}"
+    return clean.lower()
+
+
+async def find_archive_by_link(url: str) -> dict | None:
+    """Cari arsip di Google Sheets berdasarkan link. Mengembalikan record + row_index jika ada."""
+    matches = await find_archives_by_links([url])
+    return matches.get(url)
+
+
+async def find_archives_by_links(urls: list[str]) -> dict[str, dict]:
+    """Cek banyak link sekaligus terhadap arsip di Google Sheets (1x baca sheet)."""
+    target_map = {_normalize_link(u): u for u in urls if _normalize_link(u)}
+    if not target_map:
+        return {}
+
+    loop = asyncio.get_event_loop()
+    try:
+        def _find():
+            sheet = get_sheet()
+            all_records = sheet.get_all_records()
+            found: dict[str, dict] = {}
+            for idx, record in enumerate(all_records):
+                norm = _normalize_link(str(record.get("Link_Google_Drive", "")))
+                if norm in target_map:
+                    orig_url = target_map[norm]
+                    if orig_url not in found:
+                        item = dict(record)
+                        item["row_index"] = idx + 2  # +1 header, +1 1-based index
+                        found[orig_url] = item
+            return found
+
+        return await loop.run_in_executor(None, _find)
+    except Exception as e:
+        print(f"[Sheets] Error find_archives_by_links: {e}")
+        return {}
+
+
+async def update_archive_title(row_index: int, new_title: str) -> bool:
+    """Update kolom Nama_Kegiatan (kolom ke-3) pada baris tertentu di Google Sheets."""
+    loop = asyncio.get_event_loop()
+    try:
+        def _update():
+            sheet = get_sheet()
+            col_idx = HEADERS.index("Nama_Kegiatan") + 1
+            sheet.update_cell(row_index, col_idx, new_title)
+            return True
+
+        return await loop.run_in_executor(None, _update)
+    except Exception as e:
+        print(f"[Sheets] Error update_archive_title: {e}")
+        return False
 
 
 # ─────────────────────────────────────────────

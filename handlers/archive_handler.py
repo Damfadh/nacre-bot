@@ -8,10 +8,11 @@ Trigger:
 - Command /status_arsip → cek konfigurasi sistem
 """
 import re
+import uuid
 from datetime import datetime
 
-from telegram import Update
-from telegram.ext import ContextTypes
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import ContextTypes, ApplicationHandlerStop
 
 from utils.pipeline import (
     run_pipeline,
@@ -24,6 +25,9 @@ from utils.sheets import (
     append_archive_rows,
     search_archives,
     is_sheets_configured,
+    find_archive_by_link,
+    find_archives_by_links,
+    update_archive_title,
 )
 from utils.link_checker import check_links_batch, check_single_url
 
@@ -66,6 +70,8 @@ async def cmd_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_bulk = len(links) > 1
 
     if is_bulk:
+        # Cek duplikasi untuk semua link jika Sheets aktif
+        dup_map = await find_archives_by_links(links) if is_sheets_configured() else {}
         # ── Mode Pengarsipan Massal (Bulk) ──
         status_msg = await message.reply_text(
             f"⚙️ *Memproses arsip massal (bulk)...*\n\n"
@@ -74,22 +80,32 @@ async def cmd_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
             parse_mode="Markdown",
         )
 
-        result = await run_bulk_pipeline(raw_text, sender_name, timestamp)
+        result = await run_bulk_pipeline(message.text if hasattr(message, "text") and not context.args else raw_text, sender_name, timestamp)
+        all_rows = result["database_rows"]
+        new_rows = [r for r in all_rows if r.get("Link_Google_Drive") not in dup_map]
 
         await status_msg.edit_text(
             f"⚙️ *Memproses arsip massal (bulk)...*\n\n"
             f"Terdeteksi: *{len(links)} link* ✅\n"
-            f"💾 *Menyimpan {len(result['database_rows'])} entitas ke Google Sheets...*",
+            f"💾 *Menyimpan {len(new_rows)} link baru ke Google Sheets...*",
             parse_mode="Markdown",
         )
 
         saved = False
-        if is_sheets_configured():
-            saved = await append_archive_rows(result["database_rows"])
+        if is_sheets_configured() and new_rows:
+            saved = await append_archive_rows(new_rows)
+        elif is_sheets_configured() and not new_rows:
+            saved = True
 
         await status_msg.delete()
 
         reply_text = result.get("telegram_reply_message", "✅ Arsip massal berhasil diproses.")
+        if dup_map:
+            dup_lines = "\n".join(
+                f"• `{info.get('Nama_Kegiatan', '-')}` ({url})"
+                for url, info in dup_map.items()
+            )
+            reply_text += f"\n\n⚠️ *{len(dup_map)} link dilewati karena sudah ada di arsip:*\n{dup_lines}"
         if not saved and is_sheets_configured():
             reply_text += "\n\n⚠️ _Gagal menyimpan ke Google Sheets. Cek konfigurasi._"
         elif not is_sheets_configured():
@@ -97,6 +113,13 @@ async def cmd_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         await _safe_reply(message, reply_text)
         return
+
+    # Cek duplikasi untuk single link
+    if is_sheets_configured() and links:
+        existing = await find_archive_by_link(links[0])
+        if existing:
+            await _send_duplicate_prompt(message, context, existing, raw_text, sender_name, links[0])
+            return
 
     # ── Mode Pengarsipan Tunggal (Single) ──
     status_msg = await message.reply_text(
@@ -151,6 +174,118 @@ async def _safe_reply(message, text: str, **kwargs):
         await message.reply_text(text, **kwargs)
 
 
+async def _send_duplicate_prompt(
+    message,
+    context: ContextTypes.DEFAULT_TYPE,
+    existing: dict,
+    raw_text: str,
+    sender_name: str,
+    link_url: str,
+) -> None:
+    """Kirim peringatan link duplikat beserta opsi ganti nama arsip lama."""
+    token = uuid.uuid4().hex[:8]
+    pending = context.bot_data.setdefault("dup_pending", {})
+    pending[token] = {
+        "row_index": existing["row_index"],
+        "old_title": existing.get("Nama_Kegiatan", "-"),
+        "archive_id": existing.get("ID_Arsip", "-"),
+        "link": link_url,
+        "raw_text": raw_text,
+        "sender_name": sender_name,
+    }
+
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✏️ Ganti Nama Link Lama", callback_data=f"dup_rename:{token}")],
+        [
+            InlineKeyboardButton("💾 Tetap Simpan Baru", callback_data=f"dup_keep:{token}"),
+            InlineKeyboardButton("❌ Batal", callback_data=f"dup_cancel:{token}"),
+        ],
+    ])
+    msg_text = (
+        "⚠️ *Link yang sama sudah ada di arsip!*\n\n"
+        f"🔖 *ID Arsip:* `{existing.get('ID_Arsip', '-')}`\n"
+        f"📝 *Judul Lama:* {existing.get('Nama_Kegiatan', '-')}\n"
+        f"📁 *Kategori:* {existing.get('Kategori', '-')} | 📅 {existing.get('Tanggal_Kegiatan', '-')}\n\n"
+        "Apakah Anda ingin mengganti nama link yang lama?"
+    )
+    try:
+        await message.reply_text(msg_text, parse_mode="Markdown", reply_markup=keyboard)
+    except Exception:
+        await message.reply_text(msg_text.replace("*", "").replace("`", ""), reply_markup=keyboard)
+
+
+async def handle_dup_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle tombol pilihan saat terdeteksi link duplikat."""
+    query = update.callback_query
+    await query.answer()
+
+    data = query.data or ""
+    if ":" not in data:
+        return
+    action, token = data.split(":", 1)
+    pending = context.bot_data.get("dup_pending", {})
+    item = pending.get(token)
+
+    if not item:
+        await query.edit_message_text("⚠️ Sesi konfirmasi duplikat sudah kedaluwarsa.")
+        return
+
+    if action == "dup_cancel":
+        pending.pop(token, None)
+        await query.edit_message_text("❌ Dibatalkan. Arsip lama tetap dipertahankan.")
+        return
+
+    if action == "dup_rename":
+        context.user_data["awaiting_dup_rename"] = token
+        await query.edit_message_text(
+            f"✏️ *Ganti Nama Arsip Lama*\n\n"
+            f"Judul saat ini: *{item['old_title']}*\n"
+            "Silakan ketik dan kirim *judul baru* untuk link ini:",
+            parse_mode="Markdown",
+        )
+        return
+
+    if action == "dup_keep":
+        pending.pop(token, None)
+        await query.edit_message_text("⚙️ Menyimpan sebagai arsip baru...")
+        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        result = await run_pipeline(item["raw_text"], item["sender_name"], timestamp)
+        if is_sheets_configured():
+            await append_archive_row(result["database_row"])
+        reply_text = result.get("telegram_reply_message", "✅ Dokumentasi berhasil diarsip.")
+        await _safe_reply(query.message, reply_text)
+
+
+async def handle_dup_rename_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Tangkap input teks judul baru setelah user memilih Ganti Nama Link Lama."""
+    token = context.user_data.get("awaiting_dup_rename")
+    if not token or not update.message or not update.message.text:
+        return
+
+    context.user_data.pop("awaiting_dup_rename", None)
+    pending = context.bot_data.get("dup_pending", {})
+    item = pending.pop(token, None)
+
+    if not item:
+        await update.message.reply_text("⚠️ Data arsip sudah kedaluwarsa. Silakan kirim ulang link-nya.")
+        raise ApplicationHandlerStop
+
+    new_title = update.message.text.strip()
+    ok = await update_archive_title(item["row_index"], new_title)
+    if ok:
+        await _safe_reply(
+            update.message,
+            "✅ *Nama link lama berhasil diperbarui!*\n\n"
+            f"🔖 *ID Arsip:* `{item['archive_id']}`\n"
+            f"📝 *Judul Lama:* {item['old_title']}\n"
+            f"🆕 *Judul Baru:* {new_title}",
+        )
+    else:
+        await update.message.reply_text("❌ Gagal memperbarui judul di Google Sheets. Coba lagi nanti.")
+
+    raise ApplicationHandlerStop
+
+
 async def handle_auto_archive(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """
     Handler otomatis: proses pesan grup/channel/private yang mengandung link dokumentasi.
@@ -175,14 +310,26 @@ async def handle_auto_archive(update: Update, context: ContextTypes.DEFAULT_TYPE
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     if len(links) > 1:
-        # Proses pipeline bulk
+        dup_map = await find_archives_by_links(links) if is_sheets_configured() else {}
         result = await run_bulk_pipeline(message.text, sender_name, timestamp)
-        if is_sheets_configured():
-            await append_archive_rows(result["database_rows"])
+        new_rows = [r for r in result["database_rows"] if r.get("Link_Google_Drive") not in dup_map]
+        if is_sheets_configured() and new_rows:
+            await append_archive_rows(new_rows)
         reply_text = result.get("telegram_reply_message", f"✅ {len(links)} dokumentasi berhasil diarsip.")
+        if dup_map:
+            dup_lines = "\n".join(
+                f"• `{info.get('Nama_Kegiatan', '-')}` ({url})"
+                for url, info in dup_map.items()
+            )
+            reply_text += f"\n\n⚠️ *{len(dup_map)} link dilewati karena sudah ada di arsip:*\n{dup_lines}"
         await _safe_reply(message, reply_text)
     else:
-        # Proses pipeline single
+        if is_sheets_configured():
+            existing = await find_archive_by_link(links[0])
+            if existing:
+                await _send_duplicate_prompt(message, context, existing, message.text, sender_name, links[0])
+                return
+
         result = await run_pipeline(message.text, sender_name, timestamp)
         if is_sheets_configured():
             await append_archive_row(result["database_row"])

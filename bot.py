@@ -36,6 +36,8 @@ from handlers.archive_handler import (
     cmd_status_arsip,
     cmd_cek_link,
     handle_auto_archive,
+    handle_dup_callback,
+    handle_dup_rename_input,
 )
 from handlers.audit_handler import cmd_audit_channel, scheduled_audit
 
@@ -152,6 +154,15 @@ def main() -> None:
     app.add_handler(CommandHandler("status_arsip", cmd_status_arsip))
     app.add_handler(CommandHandler("audit_channel", cmd_audit_channel))
 
+    # Input judul baru saat user memilih ganti nama link duplikat (prioritas tertinggi)
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            handle_dup_rename_input,
+        ),
+        group=0,
+    )
+
     # Auto-archive: deteksi link dokumentasi (prioritas tinggi, sebelum AI chat handler)
     app.add_handler(
         MessageHandler(
@@ -170,6 +181,8 @@ def main() -> None:
     # ─── Callback Handlers ───
     # Admin callbacks (prioritas lebih tinggi)
     app.add_handler(CallbackQueryHandler(handle_admin_callback, pattern=r"^admin_"))
+    # Duplicate archive callbacks
+    app.add_handler(CallbackQueryHandler(handle_dup_callback, pattern=r"^dup_"))
     # User callbacks
     app.add_handler(CallbackQueryHandler(handle_callback))
 
