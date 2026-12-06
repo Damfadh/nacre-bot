@@ -76,25 +76,32 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handler /help."""
     help_text = (
-        "📖 *Panduan Penggunaan Bot*\n\n"
-        "*Perintah Umum:*\n"
-        "• /start — Menu utama\n"
-        "• /cari [kata kunci] — Cari foto berdasarkan nama\n"
-        "• /kategori — Lihat semua kategori foto\n\n"
-        "*Cara Cari Foto:*\n"
-        "Ketik `/cari nama_foto` atau ketuk tombol di menu utama\n\n"
-        "*Cara Terima Foto:*\n"
-        "Setelah cari, ketuk judul foto → bot akan mengirimkan fotonya\n"
+        "📖 *Panduan Singkat Nacre Bot*\n"
+        "Bot ini membantu menyimpan, merapikan, dan mencari link dokumentasi serta foto dengan cepat.\n\n"
+        "1️⃣ *Simpan Link Google Drive (Arsip)*\n"
+        "• Cukup kirim link Google Drive ke chat ini, atau pakai `/arsip [nama acara] [link]`.\n"
+        "• Jika mengirim link saja tanpa keterangan, bot otomatis mengambil judul dari nama folder/file Drive tersebut (selama linknya terbuka untuk umum).\n"
+        "• Jika link yang sama sudah pernah disimpan, bot akan mengingatkan dan memberi pilihan untuk mengganti namanya.\n"
+        "• Cari arsip yang sudah tersimpan: `/cari_arsip [kata kunci]`\n\n"
+        "2️⃣ *Cek Kondisi Link*\n"
+        "• Pakai `/cek_link [link]` (atau balas pesan yang berisi link) untuk cek apakah link bisa dibuka, masih terkunci, atau rusak.\n\n"
+        "3️⃣ *Cari Koleksi Foto*\n"
+        "• `/cari [kata kunci]` — cari foto berdasarkan judul\n"
+        "• `/kategori` — lihat foto berdasarkan kategori\n\n"
+        "4️⃣ *Tanya Asisten AI*\n"
+        "• `/ai [pertanyaan]` — ngobrol atau minta bantuan cari dokumentasi\n"
+        "• `/cari_ai [kata kunci]` — pencarian pintar dengan AI\n\n"
+        "ℹ️ *Lainnya:* `/start` (menu utama) | `/myid` (cek ID Telegram)"
     )
 
     if is_admin(update.effective_user.id):
         help_text += (
-            "\n*Perintah Admin:*\n"
-            "• /tambah — Mulai proses tambah foto\n"
-            "• /hapus [ID] — Hapus foto berdasarkan ID\n"
-            "• /setadmin [ID] — Jadikan user sebagai admin\n"
-            "• /ban [ID] — Ban user\n"
-            "• /unban [ID] — Unban user\n"
+            "\n\n👑 *Khusus Admin:*\n"
+            "• `/tambah` — tambah foto baru\n"
+            "• `/hapus [ID]` — hapus foto\n"
+            "• `/audit_channel` — cek & rapikan semua link arsip\n"
+            "• `/status_arsip` — cek status koneksi bot\n"
+            "• `/setadmin [ID]` | `/ban [ID]` | `/unban [ID]`"
         )
 
     await update.message.reply_text(help_text, parse_mode="Markdown")
