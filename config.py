@@ -12,9 +12,8 @@ BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
 # Gemini AI
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
-# Supabase
-SUPABASE_URL: str = os.getenv("SUPABASE_URL", "")
-SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "")
+# Database PostgreSQL (Neon)
+DATABASE_URL: str = os.getenv("DATABASE_URL", "")
 
 # Admin IDs (list of int)
 _admin_ids_raw = os.getenv("ADMIN_IDS", "")
@@ -33,10 +32,8 @@ def validate_config() -> None:
     missing = []
     if not BOT_TOKEN:
         missing.append("TELEGRAM_BOT_TOKEN")
-    if not SUPABASE_URL:
-        missing.append("SUPABASE_URL")
-    if not SUPABASE_KEY:
-        missing.append("SUPABASE_KEY")
+    if not DATABASE_URL:
+        missing.append("DATABASE_URL")
     if missing:
         raise ValueError(
             f"❌ Variabel berikut belum diset di .env: {', '.join(missing)}\n"
