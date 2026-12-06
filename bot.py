@@ -33,6 +33,7 @@ from handlers.ai_handler import cmd_ai, cmd_cari_ai, cmd_reset_ai, handle_ai_mes
 from handlers.archive_handler import (
     cmd_arsip,
     cmd_cari_arsip,
+    cmd_hapus_arsip,
     cmd_status_arsip,
     cmd_cek_link,
     handle_auto_archive,
@@ -94,6 +95,7 @@ async def post_init(application: Application) -> None:
         BotCommand("myid", "Lihat Telegram ID kamu"),
         BotCommand("tambah", "Admin: Tambah foto baru"),
         BotCommand("hapus", "Admin: Hapus foto"),
+        BotCommand("hapus_arsip", "Admin: Hapus arsip di Sheets berdasarkan ID"),
         BotCommand("setadmin", "Admin: Jadikan user sebagai admin"),
         BotCommand("ban", "Admin: Ban user"),
         BotCommand("unban", "Admin: Unban user"),
@@ -151,6 +153,7 @@ def main() -> None:
     app.add_handler(CommandHandler("cek_link", cmd_cek_link))
     app.add_handler(CommandHandler("check_link", cmd_cek_link))
     app.add_handler(CommandHandler("cari_arsip", cmd_cari_arsip))
+    app.add_handler(CommandHandler("hapus_arsip", cmd_hapus_arsip))
     app.add_handler(CommandHandler("status_arsip", cmd_status_arsip))
     app.add_handler(CommandHandler("audit_channel", cmd_audit_channel))
 

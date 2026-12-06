@@ -260,6 +260,29 @@ async def update_archive_title(row_index: int, new_title: str) -> bool:
         return False
 
 
+async def delete_archive_by_id(archive_id: str) -> dict | None:
+    """Hapus baris arsip dari Google Sheets berdasarkan ID_Arsip."""
+    target_id = (archive_id or "").strip().upper()
+    if not target_id:
+        return None
+
+    loop = asyncio.get_event_loop()
+    try:
+        def _delete():
+            sheet = get_sheet()
+            all_records = sheet.get_all_records()
+            for idx, record in enumerate(all_records):
+                if str(record.get("ID_Arsip", "")).strip().upper() == target_id:
+                    sheet.delete_rows(idx + 2)
+                    return dict(record)
+            return None
+
+        return await loop.run_in_executor(None, _delete)
+    except Exception as e:
+        print(f"[Sheets] Error delete_archive_by_id: {e}")
+        return None
+
+
 # ─────────────────────────────────────────────
 # AUDIT: Multi-Tab Support
 # ─────────────────────────────────────────────

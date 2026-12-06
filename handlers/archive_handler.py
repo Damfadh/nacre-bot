@@ -14,6 +14,8 @@ from datetime import datetime
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes, ApplicationHandlerStop
 
+from handlers.permissions import require_admin
+
 from utils.pipeline import (
     run_pipeline,
     run_bulk_pipeline,
@@ -28,6 +30,7 @@ from utils.sheets import (
     find_archive_by_link,
     find_archives_by_links,
     update_archive_title,
+    delete_archive_by_id,
 )
 from utils.link_checker import check_links_batch, check_single_url
 
@@ -523,3 +526,35 @@ async def cmd_cek_link(update: Update, context: ContextTypes.DEFAULT_TYPE):
         lines.append(f"\n⚠️ Ditemukan *{restr_cnt} link* yang membutuhkan izin akses (restricted). Pastikan setting Google Drive sudah diatur agar orang lain bisa melihat.")
 
     await _safe_reply(message, "\n".join(lines))
+
+
+@require_admin
+async def cmd_hapus_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Command /hapus_arsip [ID_Arsip] — Admin: hapus arsip dari Google Sheets."""
+    if not context.args:
+        await update.message.reply_text(
+            "🗑️ *Hapus Arsip Dokumentasi*\n\n"
+            "Cara pakai: `/hapus_arsip [ID_Arsip]`\n"
+            "Contoh: `/hapus_arsip DOC-20261206-201500`",
+            parse_mode="Markdown",
+        )
+        return
+
+    if not is_sheets_configured():
+        await update.message.reply_text("⚠️ Google Sheets belum dikonfigurasi.")
+        return
+
+    archive_id = context.args[0].strip()
+    deleted = await delete_archive_by_id(archive_id)
+    if deleted:
+        await _safe_reply(
+            update.message,
+            "✅ *Arsip berhasil dihapus dari Google Sheets!*\n\n"
+            f"🔖 *ID Arsip:* `{deleted.get('ID_Arsip', archive_id)}`\n"
+            f"📝 *Judul:* {deleted.get('Nama_Kegiatan', '-')}",
+        )
+    else:
+        await update.message.reply_text(
+            f"❌ Arsip dengan ID `{archive_id}` tidak ditemukan di Google Sheets.",
+            parse_mode="Markdown",
+        )

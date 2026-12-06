@@ -18,6 +18,7 @@ async def cmd_myid(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 from database import upsert_user, search_photos, list_categories
 from handlers.permissions import require_not_banned, is_admin
+from utils.sheets import search_archives, is_sheets_configured
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -99,6 +100,7 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "\n\n👑 *Khusus Admin:*\n"
             "• `/tambah` — tambah foto baru\n"
             "• `/hapus [ID]` — hapus foto\n"
+            "• `/hapus_arsip [ID]` — hapus arsip link di Sheets\n"
             "• `/audit_channel` — cek & rapikan semua link arsip\n"
             "• `/status_arsip` — cek status koneksi bot\n"
             "• `/setadmin [ID]` | `/ban [ID]` | `/unban [ID]`"
@@ -109,40 +111,62 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 @require_not_banned
 async def cmd_cari(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handler /cari [keyword] — mencari foto di database."""
+    """Handler /cari [keyword] — mencari foto di database sekaligus arsip di Google Sheets."""
     keyword = " ".join(context.args) if context.args else ""
 
     if not keyword:
         await update.message.reply_text(
             "🔍 Masukkan kata kunci setelah /cari\n"
-            "Contoh: `/cari sunset`",
+            "Contoh: `/cari upacara`",
             parse_mode="Markdown",
         )
         return
 
     await update.message.reply_text(f"🔍 Mencari: *{keyword}*...", parse_mode="Markdown")
     photos = search_photos(keyword=keyword)
+    archives = await search_archives(keyword) if is_sheets_configured() else []
 
-    if not photos:
+    if not photos and not archives:
         await update.message.reply_text(
-            f"❌ Tidak ada foto ditemukan untuk: *{keyword}*\n"
+            f"❌ Tidak ada foto atau arsip ditemukan untuk: *{keyword}*\n"
             "Coba kata kunci lain atau ketuk /kategori",
             parse_mode="Markdown",
         )
         return
 
-    # Tampilkan hasil sebagai inline keyboard
-    keyboard = []
-    for photo in photos[:10]:  # max 10 hasil
-        label = f"[{photo['id']}] {photo['title']} ({photo['category']})"
-        keyboard.append([InlineKeyboardButton(label, callback_data=f"get_photo:{photo['id']}")])
+    if photos:
+        keyboard = [
+            [
+                InlineKeyboardButton(
+                    f"[{photo['id']}] {photo['title']} ({photo['category']})",
+                    callback_data=f"get_photo:{photo['id']}",
+                )
+            ]
+            for photo in photos[:10]
+        ]
+        await update.message.reply_text(
+            f"📸 Ditemukan *{len(photos)}* foto:\nKetuk untuk mengambil foto 👇",
+            parse_mode="Markdown",
+            reply_markup=InlineKeyboardMarkup(keyboard),
+        )
 
-    reply_markup = InlineKeyboardMarkup(keyboard)
-    await update.message.reply_text(
-        f"✅ Ditemukan *{len(photos)}* foto:\nKetuk untuk mengambil foto 👇",
-        parse_mode="Markdown",
-        reply_markup=reply_markup,
-    )
+    if archives:
+        lines = [f"📂 *Ditemukan {len(archives)} Arsip Link untuk '{keyword}':*\n"]
+        for r in archives[:10]:
+            link = r.get("Link_Google_Drive", "-")
+            link_text = f"[Buka Drive]({link})" if link and link != "NULL" else "❌ Tidak ada link"
+            lines.append(
+                f"🔖 `{r.get('ID_Arsip', '-')}` | *{r.get('Nama_Kegiatan', '-')}*\n"
+                f"   📁 {r.get('Kategori', '-')} | 📅 {r.get('Tanggal_Kegiatan', '-')}\n"
+                f"   🔗 {link_text}\n"
+            )
+        if len(archives) > 10:
+            lines.append(f"\n_...dan {len(archives) - 10} arsip lainnya._")
+        await update.message.reply_text(
+            "\n".join(lines),
+            parse_mode="Markdown",
+            disable_web_page_preview=True,
+        )
 
 
 @require_not_banned
