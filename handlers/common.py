@@ -101,6 +101,7 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "• `/tambah` — tambah foto baru\n"
             "• `/hapus [ID]` — hapus foto\n"
             "• `/hapus_arsip [ID]` — hapus arsip link di Sheets\n"
+            "• `/urutkan_arsip [kriteria]` — urutkan tabel Sheets\n"
             "• `/audit_channel` — cek & rapikan semua link arsip\n"
             "• `/status_arsip` — cek status koneksi bot\n"
             "• `/setadmin [ID]` | `/ban [ID]` | `/unban [ID]`"

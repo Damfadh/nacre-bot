@@ -12,7 +12,9 @@ import re
 from datetime import datetime
 from typing import Optional
 
+import aiohttp
 import gspread
+from google.auth.transport.requests import Request as GoogleAuthRequest
 from google.oauth2.service_account import Credentials
 from config import SHEETS_ID, SHEETS_CREDENTIALS_FILE
 
@@ -280,6 +282,141 @@ async def delete_archive_by_id(archive_id: str) -> dict | None:
         return await loop.run_in_executor(None, _delete)
     except Exception as e:
         print(f"[Sheets] Error delete_archive_by_id: {e}")
+        return None
+
+
+SORT_COLUMN_MAP = {
+    "tanggal": "Tanggal_Kegiatan",
+    "kegiatan": "Tanggal_Kegiatan",
+    "waktu": "Tanggal_Kegiatan",
+    "input": "Waktu_Input",
+    "waktu_input": "Waktu_Input",
+    "judul": "Nama_Kegiatan",
+    "nama": "Nama_Kegiatan",
+    "abjad": "Nama_Kegiatan",
+    "alphabet": "Nama_Kegiatan",
+    "id": "ID_Arsip",
+    "kategori": "Kategori",
+}
+
+
+async def sort_archives(sort_by: str = "tanggal", descending: bool = False) -> tuple[bool, int, str]:
+    """
+    Urutkan seluruh baris di tab 'Arsip Dokumentasi' berdasarkan kolom tertentu.
+    Returns (success, row_count, column_name).
+    """
+    col_name = SORT_COLUMN_MAP.get(sort_by.lower().strip(), "Tanggal_Kegiatan")
+    loop = asyncio.get_event_loop()
+    try:
+        def _sort():
+            sheet = get_sheet()
+            all_values = sheet.get_all_values()
+            if len(all_values) <= 1:
+                return (True, 0, col_name)
+
+            headers = all_values[0]
+            data_rows = all_values[1:]
+            col_idx = headers.index(col_name) if col_name in headers else 1
+
+            def _key(row: list[str]) -> str:
+                val = row[col_idx] if col_idx < len(row) else ""
+                return str(val).strip().lower()
+
+            sorted_rows = sorted(data_rows, key=_key, reverse=descending)
+            sheet.clear()
+            sheet.update([headers] + sorted_rows, value_input_option="USER_ENTERED")
+            return (True, len(sorted_rows), col_name)
+
+        return await loop.run_in_executor(None, _sort)
+    except Exception as e:
+        print(f"[Sheets] Error sort_archives: {e}")
+        return (False, 0, col_name)
+
+
+def _parse_drive_date(raw_date: str) -> str | None:
+    """Konversi format tanggal EXIF/ISO Drive ('2026:10:12 08:30:00' / '2026-10-12T...') ke 'YYYY-MM-DD'."""
+    if not raw_date:
+        return None
+    m = re.match(r"(\d{4})[:\-](\d{2})[:\-](\d{2})", raw_date.strip())
+    if m:
+        return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    return None
+
+
+async def get_gdrive_metadata_date(url: str, timeout_sec: float = 6.0) -> str | None:
+    """
+    Ambil tanggal pengambilan foto (EXIF imageMediaMetadata.time) atau createdTime
+    dari metadata Google Drive API v3 memakai Service Account yang sudah ada.
+    """
+    norm = _normalize_link(url)
+    if not norm.startswith("gdrive:"):
+        return None
+    item_id = norm.split(":", 1)[1]
+
+    try:
+        loop = asyncio.get_event_loop()
+
+        def _get_token() -> str:
+            creds = _get_credentials()
+            if not creds.valid or not creds.token:
+                creds.refresh(GoogleAuthRequest())
+            return creds.token
+
+        token = await loop.run_in_executor(None, _get_token)
+        if not token:
+            return None
+
+        headers = {"Authorization": f"Bearer {token}"}
+        timeout = aiohttp.ClientTimeout(total=timeout_sec)
+
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            meta_url = (
+                f"https://www.googleapis.com/drive/v3/files/{item_id}"
+                "?fields=id,name,mimeType,createdTime,modifiedTime,imageMediaMetadata(time)"
+                "&supportsAllDrives=true"
+            )
+            async with session.get(meta_url, headers=headers) as resp:
+                if resp.status != 200:
+                    return None
+                data = await resp.json()
+
+            # Jika file tunggal: prioritaskan EXIF time, lalu createdTime
+            if data.get("mimeType") != "application/vnd.google-apps.folder":
+                exif_time = (data.get("imageMediaMetadata") or {}).get("time")
+                return _parse_drive_date(exif_time) or _parse_drive_date(data.get("createdTime", ""))
+
+            # Jika folder: cek hingga 15 file di dalamnya untuk mencari EXIF foto
+            list_url = (
+                "https://www.googleapis.com/drive/v3/files"
+                f"?q='{item_id}'+in+parents+and+trashed=false"
+                "&fields=files(id,name,mimeType,createdTime,imageMediaMetadata(time))"
+                "&orderBy=createdTime&pageSize=15"
+                "&supportsAllDrives=true&includeItemsFromAllDrives=true"
+            )
+            async with session.get(list_url, headers=headers) as resp:
+                if resp.status != 200:
+                    return _parse_drive_date(data.get("createdTime", ""))
+                listing = await resp.json()
+
+            files = listing.get("files", [])
+            exif_dates = []
+            created_dates = []
+            for f in files:
+                exif = _parse_drive_date((f.get("imageMediaMetadata") or {}).get("time", ""))
+                if exif:
+                    exif_dates.append(exif)
+                cdate = _parse_drive_date(f.get("createdTime", ""))
+                if cdate:
+                    created_dates.append(cdate)
+
+            if exif_dates:
+                return min(exif_dates)
+            if created_dates:
+                return min(created_dates)
+            return _parse_drive_date(data.get("createdTime", ""))
+
+    except Exception as e:
+        print(f"[Drive Metadata] Skip ({url}): {e}")
         return None
 
 

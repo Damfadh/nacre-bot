@@ -31,6 +31,7 @@ from utils.sheets import (
     find_archives_by_links,
     update_archive_title,
     delete_archive_by_id,
+    sort_archives,
 )
 from utils.link_checker import check_links_batch, check_single_url
 
@@ -558,3 +559,51 @@ async def cmd_hapus_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"❌ Arsip dengan ID `{archive_id}` tidak ditemukan di Google Sheets.",
             parse_mode="Markdown",
         )
+
+
+@require_admin
+async def cmd_urutkan_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Command /urutkan_arsip [tanggal|input|judul|id|kategori] [asc|desc] — Admin: urutkan Google Sheets."""
+    if not is_sheets_configured():
+        await update.message.reply_text("⚠️ Google Sheets belum dikonfigurasi.")
+        return
+
+    args = [a.lower() for a in (context.args or [])]
+    if not args:
+        await update.message.reply_text(
+            "📊 *Urutkan Arsip Google Sheets*\n\n"
+            "Cara pakai: `/urutkan_arsip [kriteria] [asc/desc]`\n\n"
+            "Pilihan kriteria:\n"
+            "• `tanggal` — urut berdasarkan Tanggal Kegiatan\n"
+            "• `input` — urut berdasarkan Waktu Input\n"
+            "• `judul` — urut abjad A–Z Nama Kegiatan\n"
+            "• `id` — urut berdasarkan ID Arsip\n"
+            "• `kategori` — urut berdasarkan Kategori\n\n"
+            "Contoh:\n"
+            "• `/urutkan_arsip tanggal`\n"
+            "• `/urutkan_arsip tanggal desc` (terbaru di atas)\n"
+            "• `/urutkan_arsip judul`",
+            parse_mode="Markdown",
+        )
+        return
+
+    sort_by = args[0]
+    descending = len(args) > 1 and args[1] in ("desc", "turun", "terbaru", "za")
+    status_msg = await update.message.reply_text("⏳ Sedang mengurutkan Google Sheets...")
+
+    ok, count, col_name = await sort_archives(sort_by=sort_by, descending=descending)
+    try:
+        await status_msg.delete()
+    except Exception:
+        pass
+
+    if ok:
+        arah = "menurun (terbaru/Z→A)" if descending else "menaik (terlama/A→Z)"
+        await _safe_reply(
+            update.message,
+            "✅ *Google Sheets berhasil diurutkan!*\n\n"
+            f"📌 *Berdasarkan:* `{col_name}` ({arah})\n"
+            f"📊 *Total baris:* {count} arsip",
+        )
+    else:
+        await update.message.reply_text("❌ Gagal mengurutkan Google Sheets. Cek konfigurasi.")

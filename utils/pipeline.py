@@ -23,6 +23,7 @@ from utils.link_checker import (
     STATUS_ICONS,
     STATUS_LABELS,
 )
+from utils.sheets import get_gdrive_metadata_date
 
 # Regex untuk deteksi Google Drive dan link dokumentasi (s.id, bit.ly, tinyurl, docs.google)
 ARCHIVE_LINK_REGEX = re.compile(
@@ -600,6 +601,13 @@ async def run_pipeline(
 
     # Node 1
     node1 = await node1_extractor(effective_text, sender_name, timestamp)
+    # Jika teks/judul tidak menyebut tanggal eksplisit, cek metadata tanggal foto/folder di Google Drive
+    if _extract_date_fallback(effective_text, "NO_DATE") == "NO_DATE" and link_url and link_url != "NULL":
+        target_url = (link_check or {}).get("final_url") or link_url
+        drive_date = await get_gdrive_metadata_date(target_url)
+        if drive_date:
+            node1["event_date"] = drive_date
+            print(f"[Pipeline] Auto-tanggal dari metadata Drive: {drive_date}")
     print(f"[Pipeline] Node 1 done: link={node1.get('link_drive')}, date={node1.get('event_date')}")
 
     # Node 2
@@ -648,17 +656,23 @@ async def run_bulk_pipeline(
         except Exception as e:
             print(f"[Bulk Pipeline] Error checking links batch: {e}")
 
-    # Isi judul otomatis dari header link jika item belum punya judul spesifik
+    # Isi judul & tanggal otomatis dari header/metadata link jika item belum punya
     for it in items:
         cur_title = (it.get("title") or "").strip()
         is_generic = not cur_title or cur_title.lower().startswith("dokumentasi kegiatan")
+        chk_info = url_to_check.get(it.get("link", "")) or {}
         if is_generic:
-            page_title = (url_to_check.get(it.get("link", "")) or {}).get("page_title", "")
+            page_title = chk_info.get("page_title", "")
             if page_title:
                 it["title"] = page_title
                 slug = re.sub(r"[^a-zA-Z0-9]+", "_", page_title).strip("_")[:30]
                 if slug:
                     it["folder_name"] = f"{it.get('event_date', default_date)}_{it.get('category', 'Lainnya')}_{slug}"
+        if it.get("event_date") == default_date and _extract_date_fallback(it.get("title", ""), "NO_DATE") == "NO_DATE":
+            target_url = chk_info.get("final_url") or it.get("link", "")
+            drive_date = await get_gdrive_metadata_date(target_url)
+            if drive_date:
+                it["event_date"] = drive_date
 
     # Optional AI enhancement jika batch kecil (<= 8 item)
     if 1 < len(items) <= 8:
