@@ -300,6 +300,21 @@ SORT_COLUMN_MAP = {
 }
 
 
+def _norm_header(name: str) -> str:
+    """Normalisasi nama header kolom (spasi/underscore/huruf besar dianggap sama)."""
+    return re.sub(r"[\s_]+", "_", (name or "").strip().lower())
+
+
+def _find_col_idx(headers: list[str], *candidates: str) -> int:
+    """Cari index kolom dari beberapa variasi nama header, atau -1 jika tidak ada."""
+    norm_headers = [_norm_header(h) for h in headers]
+    for cand in candidates:
+        nc = _norm_header(cand)
+        if nc in norm_headers:
+            return norm_headers.index(nc)
+    return -1
+
+
 async def sort_archives(sort_by: str = "tanggal", descending: bool = False) -> tuple[bool, int, str]:
     """
     Urutkan seluruh baris di tab 'Arsip Dokumentasi' berdasarkan kolom tertentu.
@@ -316,7 +331,9 @@ async def sort_archives(sort_by: str = "tanggal", descending: bool = False) -> t
 
             headers = all_values[0]
             data_rows = all_values[1:]
-            col_idx = headers.index(col_name) if col_name in headers else 1
+            col_idx = _find_col_idx(headers, col_name)
+            if col_idx < 0:
+                col_idx = 1
 
             def _key(row: list[str]) -> str:
                 val = row[col_idx] if col_idx < len(row) else ""
@@ -324,7 +341,7 @@ async def sort_archives(sort_by: str = "tanggal", descending: bool = False) -> t
 
             sorted_rows = sorted(data_rows, key=_key, reverse=descending)
             sheet.clear()
-            sheet.update([headers] + sorted_rows, value_input_option="USER_ENTERED")
+            sheet.update([headers] + sorted_rows, "A1", value_input_option="USER_ENTERED")
             return (True, len(sorted_rows), col_name)
 
         return await loop.run_in_executor(None, _sort)
@@ -434,18 +451,17 @@ async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, in
         if len(all_values) <= 1:
             return (True, 0, 0, "")
 
-        headers = [h.strip() for h in all_values[0]]
-        if "Link_Google_Drive" not in headers or "Tanggal_Kegiatan" not in headers:
+        headers = all_values[0]
+        link_idx = _find_col_idx(headers, "Link_Google_Drive", "Link Google Drive")
+        date_idx = _find_col_idx(headers, "Tanggal_Kegiatan", "Tanggal Kegiatan")
+        input_idx = _find_col_idx(headers, "Waktu_Input", "Waktu Input")
+        if link_idx < 0 or date_idx < 0:
             return (
                 False,
                 0,
                 0,
                 f"Kolom wajib tidak ditemukan di tab 'Arsip Dokumentasi'. Header terbaca: {headers}",
             )
-
-        link_idx = headers.index("Link_Google_Drive")
-        date_idx = headers.index("Tanggal_Kegiatan")
-        input_idx = headers.index("Waktu_Input") if "Waktu_Input" in headers else -1
 
         candidates: list[tuple[int, str]] = []
         for row_i in range(1, len(all_values)):
