@@ -420,22 +420,28 @@ async def get_gdrive_metadata_date(url: str, timeout_sec: float = 6.0) -> str | 
         return None
 
 
-async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, int]:
+async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, int, str]:
     """
     Perbarui kolom Tanggal_Kegiatan untuk arsip lama di Google Sheets dari metadata Google Drive.
     Default hanya memproses baris yang tanggalnya kosong/'-'/sama dengan tanggal Waktu_Input.
     Jika overwrite_all=True, cek semua baris yang punya link Google Drive.
-    Returns (success, checked_count, updated_count).
+    Returns (success, checked_count, updated_count, error_message).
     """
+    global _sheet
     loop = asyncio.get_event_loop()
     try:
         all_values = await loop.run_in_executor(None, lambda: get_sheet().get_all_values())
         if len(all_values) <= 1:
-            return (True, 0, 0)
+            return (True, 0, 0, "")
 
-        headers = all_values[0]
+        headers = [h.strip() for h in all_values[0]]
         if "Link_Google_Drive" not in headers or "Tanggal_Kegiatan" not in headers:
-            return (False, 0, 0)
+            return (
+                False,
+                0,
+                0,
+                f"Kolom wajib tidak ditemukan di tab 'Arsip Dokumentasi'. Header terbaca: {headers}",
+            )
 
         link_idx = headers.index("Link_Google_Drive")
         date_idx = headers.index("Tanggal_Kegiatan")
@@ -462,7 +468,7 @@ async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, in
                 candidates.append((row_i, link))
 
         if not candidates:
-            return (True, 0, 0)
+            return (True, 0, 0, "")
 
         sem = asyncio.Semaphore(5)
 
@@ -480,14 +486,16 @@ async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, in
         if updated > 0:
             def _save():
                 sheet = get_sheet()
-                sheet.update(all_values, value_input_option="USER_ENTERED")
+                sheet.update(all_values, "A1", value_input_option="USER_ENTERED")
 
             await loop.run_in_executor(None, _save)
 
-        return (True, len(candidates), updated)
+        return (True, len(candidates), updated, "")
     except Exception as e:
-        print(f"[Sheets] Error sync_archive_dates: {e}")
-        return (False, 0, 0)
+        _sheet = None
+        err = f"{type(e).__name__}: {e}"
+        print(f"[Sheets] Error sync_archive_dates: {err}")
+        return (False, 0, 0, err)
 
 
 # ─────────────────────────────────────────────

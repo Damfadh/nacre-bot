@@ -626,7 +626,7 @@ async def cmd_sync_tanggal(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parse_mode="Markdown",
     )
 
-    ok, checked, updated = await sync_archive_dates(overwrite_all=overwrite_all)
+    ok, checked, updated, err_msg = await sync_archive_dates(overwrite_all=overwrite_all)
     try:
         await status_msg.delete()
     except Exception:
@@ -641,4 +641,7 @@ async def cmd_sync_tanggal(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "💡 Ketik `/urutkan_arsip tanggal` jika ingin langsung mengurutkan tabelnya.",
         )
     else:
-        await update.message.reply_text("❌ Gagal menyinkronkan tanggal. Cek konfigurasi Google Sheets & Drive.")
+        await _safe_reply(
+            update.message,
+            f"❌ Gagal menyinkronkan tanggal.\nDetail: `{err_msg or 'Unknown error'}`",
+        )
