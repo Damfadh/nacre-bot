@@ -32,6 +32,7 @@ from utils.sheets import (
     update_archive_title,
     delete_archive_by_id,
     sort_archives,
+    sync_archive_dates,
 )
 from utils.link_checker import check_links_batch, check_single_url
 
@@ -607,3 +608,37 @@ async def cmd_urutkan_arsip(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     else:
         await update.message.reply_text("❌ Gagal mengurutkan Google Sheets. Cek konfigurasi.")
+
+
+@require_admin
+async def cmd_sync_tanggal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Command /sync_tanggal [semua] — Admin: perbarui tanggal arsip lama dari metadata Drive."""
+    if not is_sheets_configured():
+        await update.message.reply_text("⚠️ Google Sheets belum dikonfigurasi.")
+        return
+
+    args = [a.lower() for a in (context.args or [])]
+    overwrite_all = bool(args and args[0] in ("semua", "all", "force"))
+
+    status_msg = await update.message.reply_text(
+        "⏳ Sedang membaca metadata tanggal dari Google Drive untuk arsip lama...\n"
+        "_Proses ini bisa memakan waktu beberapa detik._",
+        parse_mode="Markdown",
+    )
+
+    ok, checked, updated = await sync_archive_dates(overwrite_all=overwrite_all)
+    try:
+        await status_msg.delete()
+    except Exception:
+        pass
+
+    if ok:
+        await _safe_reply(
+            update.message,
+            "✅ *Sinkronisasi tanggal arsip selesai!*\n\n"
+            f"🔍 *Link dicek:* {checked}\n"
+            f"📅 *Tanggal diperbarui:* {updated} arsip\n\n"
+            "💡 Ketik `/urutkan_arsip tanggal` jika ingin langsung mengurutkan tabelnya.",
+        )
+    else:
+        await update.message.reply_text("❌ Gagal menyinkronkan tanggal. Cek konfigurasi Google Sheets & Drive.")

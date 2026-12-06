@@ -420,6 +420,76 @@ async def get_gdrive_metadata_date(url: str, timeout_sec: float = 6.0) -> str | 
         return None
 
 
+async def sync_archive_dates(overwrite_all: bool = False) -> tuple[bool, int, int]:
+    """
+    Perbarui kolom Tanggal_Kegiatan untuk arsip lama di Google Sheets dari metadata Google Drive.
+    Default hanya memproses baris yang tanggalnya kosong/'-'/sama dengan tanggal Waktu_Input.
+    Jika overwrite_all=True, cek semua baris yang punya link Google Drive.
+    Returns (success, checked_count, updated_count).
+    """
+    loop = asyncio.get_event_loop()
+    try:
+        all_values = await loop.run_in_executor(None, lambda: get_sheet().get_all_values())
+        if len(all_values) <= 1:
+            return (True, 0, 0)
+
+        headers = all_values[0]
+        if "Link_Google_Drive" not in headers or "Tanggal_Kegiatan" not in headers:
+            return (False, 0, 0)
+
+        link_idx = headers.index("Link_Google_Drive")
+        date_idx = headers.index("Tanggal_Kegiatan")
+        input_idx = headers.index("Waktu_Input") if "Waktu_Input" in headers else -1
+
+        candidates: list[tuple[int, str]] = []
+        for row_i in range(1, len(all_values)):
+            row = all_values[row_i]
+            while len(row) < len(headers):
+                row.append("")
+            link = row[link_idx].strip()
+            if not _normalize_link(link).startswith("gdrive:"):
+                continue
+
+            cur_date = row[date_idx].strip()
+            input_date = row[input_idx].strip()[:10] if input_idx >= 0 else ""
+            needs_sync = (
+                overwrite_all
+                or not cur_date
+                or cur_date == "-"
+                or (input_date and cur_date == input_date)
+            )
+            if needs_sync:
+                candidates.append((row_i, link))
+
+        if not candidates:
+            return (True, 0, 0)
+
+        sem = asyncio.Semaphore(5)
+
+        async def _fetch(row_i: int, url: str) -> tuple[int, str | None]:
+            async with sem:
+                return (row_i, await get_gdrive_metadata_date(url))
+
+        results = await asyncio.gather(*[_fetch(r, u) for r, u in candidates])
+        updated = 0
+        for row_i, drive_date in results:
+            if drive_date and all_values[row_i][date_idx].strip() != drive_date:
+                all_values[row_i][date_idx] = drive_date
+                updated += 1
+
+        if updated > 0:
+            def _save():
+                sheet = get_sheet()
+                sheet.update(all_values, value_input_option="USER_ENTERED")
+
+            await loop.run_in_executor(None, _save)
+
+        return (True, len(candidates), updated)
+    except Exception as e:
+        print(f"[Sheets] Error sync_archive_dates: {e}")
+        return (False, 0, 0)
+
+
 # ─────────────────────────────────────────────
 # AUDIT: Multi-Tab Support
 # ─────────────────────────────────────────────

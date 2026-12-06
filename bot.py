@@ -35,6 +35,7 @@ from handlers.archive_handler import (
     cmd_cari_arsip,
     cmd_hapus_arsip,
     cmd_urutkan_arsip,
+    cmd_sync_tanggal,
     cmd_status_arsip,
     cmd_cek_link,
     handle_auto_archive,
@@ -98,6 +99,7 @@ async def post_init(application: Application) -> None:
         BotCommand("hapus", "Admin: Hapus foto"),
         BotCommand("hapus_arsip", "Admin: Hapus arsip di Sheets berdasarkan ID"),
         BotCommand("urutkan_arsip", "Admin: Urutkan baris Google Sheets"),
+        BotCommand("sync_tanggal", "Admin: Update tanggal arsip lama dari Drive"),
         BotCommand("setadmin", "Admin: Jadikan user sebagai admin"),
         BotCommand("ban", "Admin: Ban user"),
         BotCommand("unban", "Admin: Unban user"),
@@ -157,6 +159,7 @@ def main() -> None:
     app.add_handler(CommandHandler("cari_arsip", cmd_cari_arsip))
     app.add_handler(CommandHandler("hapus_arsip", cmd_hapus_arsip))
     app.add_handler(CommandHandler("urutkan_arsip", cmd_urutkan_arsip))
+    app.add_handler(CommandHandler("sync_tanggal", cmd_sync_tanggal))
     app.add_handler(CommandHandler("status_arsip", cmd_status_arsip))
     app.add_handler(CommandHandler("audit_channel", cmd_audit_channel))
 
