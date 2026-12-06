@@ -2,6 +2,8 @@
 Entry point utama bot Nacre
 """
 import logging
+import os
+from aiohttp import web
 from telegram import Update, BotCommand
 from telegram.ext import (
     Application,
@@ -43,10 +45,37 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
+_health_runner: web.AppRunner | None = None
+
+
+async def _health_handler(_request: web.Request) -> web.Response:
+    """Endpoint healthcheck untuk platform cloud (Koyeb/Render)."""
+    return web.Response(text="OK", status=200)
+
+
+async def _start_health_server() -> None:
+    """Jalankan mini HTTP server di PORT agar healthcheck Web Service lolos."""
+    global _health_runner
+    port = int(os.getenv("PORT", "8000"))
+    health_app = web.Application()
+    health_app.router.add_get("/", _health_handler)
+    health_app.router.add_get("/health", _health_handler)
+    _health_runner = web.AppRunner(health_app)
+    await _health_runner.setup()
+    site = web.TCPSite(_health_runner, "0.0.0.0", port)
+    await site.start()
+    logger.info(f"🌐 Healthcheck HTTP server aktif di port {port}")
+
+
+async def post_shutdown(_application: Application) -> None:
+    """Tutup healthcheck server saat bot berhenti."""
+    if _health_runner is not None:
+        await _health_runner.cleanup()
 
 
 async def post_init(application: Application) -> None:
     """Set daftar command di Telegram setelah bot start."""
+    await _start_health_server()
     await application.bot.set_my_commands([
         BotCommand("start", "Menu utama"),
         BotCommand("cari", "Cari foto berdasarkan kata kunci"),
@@ -90,6 +119,7 @@ def main() -> None:
         .token(BOT_TOKEN)
         .request(request)
         .post_init(post_init)
+        .post_shutdown(post_shutdown)
         .build()
     )
 
